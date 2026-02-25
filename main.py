@@ -1,0 +1,64 @@
+from fastapi import FastAPI
+from typing import Any
+import subprocess
+import json
+import os
+from datetime import datetime, timezone
+from dotenv import load_dotenv
+
+load_dotenv()
+
+app = FastAPI()
+
+
+def get_snapshots() -> list[dict[str, Any]]:
+    result = subprocess.run(
+        ["restic", "snapshots", "--json"],
+        env={
+            "RESTIC_REPOSITORY": os.getenv("RESTIC_REPOSITORY"),
+            "RESTIC_PASSWORD": os.getenv("RESTIC_PASSWORD"),
+            "AWS_ACCESS_KEY_ID": os.getenv("AWS_ACCESS_KEY_ID"),
+            "AWS_SECRET_ACCESS_KEY": os.getenv("AWS_SECRET_ACCESS_KEY"),
+            "HOME": os.environ["HOME"],
+        },
+        capture_output=True,
+        text=True,
+    )
+    return json.loads(result.stdout)
+
+
+@app.get("/backups/snapshots")
+def list_snapshots():
+    snapshots = get_snapshots()
+    return {"total": len(snapshots), "snapshots": snapshots}
+
+
+@app.get("/backups/latest")
+def latest_snapshot():
+    snapshots = get_snapshots()
+    latest = snapshots[-1]
+    return {
+        "id": latest["short_id"],
+        "time": latest["time"],
+        "paths": latest["paths"],
+        "hostname": latest["hostname"],
+    }
+
+@app.get("/backups/health")
+def backup_health():
+    snapshots = get_snapshots()
+    latest = snapshots[-1]
+
+    # parse snapshot time 
+    snapshot_time = datetime.fromisoformat(latest["time"].replace("Z", "+00:00"))
+    now = datetime.now(timezone.utc)
+    hours_since = (now - snapshot_time).total_seconds() / 3600
+
+    healthy = hours_since < 25 # 1hr buffer past 24hr schedule
+
+    return {
+            "healthy": healthy,
+            "last_backup": latest["time"],
+            "hours_since_backup": round(hours_since, 1),
+            "snapshot_id": latest["short_id"]
+    }
