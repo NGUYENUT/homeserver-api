@@ -1,11 +1,62 @@
 from fastapi import FastAPI
 from fastapi import BackgroundTasks
-from typing import Any
+from typing import Any, TypedDict
 import subprocess
 import json
 import os
 from datetime import datetime, timezone
 from dotenv import load_dotenv
+from pydantic import BaseModel
+
+
+class ResticSnapshot(TypedDict):
+    short_id: str
+    id: str
+    time: str
+    paths: list[str]
+    hostname: str
+    username: str
+    uid: int
+    gid: int
+
+
+class BackupHealth(BaseModel):
+    healthy: bool
+    last_backup: str
+    hours_since_backup: float
+    snapshot_id: str
+
+
+class SnapshotInfo(BaseModel):
+    id: str
+    time: datetime
+    paths: list[str]
+    hostname: str
+
+
+# json.laods() reutns dict[str, Any]
+class DockerContainer(TypedDict):
+    Names: str
+    Status: str
+    State: str
+    Image: str
+    Ports: str
+    RunningFor: str
+
+
+class ContainerInfo(BaseModel):
+    name: str
+    status: str
+    state: str
+    image: str
+    ports: str
+    running_for: str
+
+
+class ContainerStatus(BaseModel):
+    total: int
+    containers: list[ContainerInfo]
+
 
 load_dotenv()
 
@@ -17,12 +68,12 @@ def run_backup_task():
 
 
 @app.post("/backups/run")
-def trigger_backup(background_tasks: BackgroundTasks):
+def trigger_backup(background_tasks: BackgroundTasks) -> dict[str, str]:
     background_tasks.add_task(run_backup_task)
     return {"status": "backup triggered"}
 
 
-def get_snapshots() -> list[dict[str, Any]]:
+def get_snapshots() -> list[ResticSnapshot]:
     result = subprocess.run(
         ["restic", "snapshots", "--json"],
         env={
@@ -39,25 +90,25 @@ def get_snapshots() -> list[dict[str, Any]]:
 
 
 @app.get("/backups/snapshots")
-def list_snapshots():
+def list_snapshots() -> dict[str, Any]:
     snapshots = get_snapshots()
     return {"total": len(snapshots), "snapshots": snapshots}
 
 
 @app.get("/backups/latest")
-def latest_snapshot():
+def latest_snapshot() -> SnapshotInfo:
     snapshots = get_snapshots()
     latest = snapshots[-1]
-    return {
-        "id": latest["short_id"],
-        "time": latest["time"],
-        "paths": latest["paths"],
-        "hostname": latest["hostname"],
-    }
+    return SnapshotInfo(
+        id=latest["short_id"],
+        time=datetime.fromisoformat(latest["time"].replace("Z", "+00:00")),
+        paths=list(latest["paths"]),
+        hostname=latest["hostname"],
+    )
 
 
 @app.get("/backups/health")
-def backup_health():
+def backup_health() -> BackupHealth:
     snapshots = get_snapshots()
     latest = snapshots[-1]
 
@@ -68,44 +119,44 @@ def backup_health():
 
     healthy = hours_since < 25  # 1hr buffer past 24hr schedule
 
-    return {
-        "healthy": healthy,
-        "last_backup": latest["time"],
-        "hours_since_backup": round(hours_since, 1),
-        "snapshot_id": latest["short_id"],
-    }
+    return BackupHealth(
+        healthy=healthy,
+        last_backup=latest["time"],
+        hours_since_backup=round(hours_since, 1),
+        snapshot_id=latest["short_id"],
+    )
 
 
 @app.get("/containers/status")
-def container_status():
+def container_status() -> ContainerStatus:
     result = subprocess.run(
         ["docker", "ps", "--format", "{{json .}}"], capture_output=True, text=True
     )
 
-    containers = [
+    containers: list[DockerContainer] = [
         json.loads(line) for line in result.stdout.strip().split("\n") if line
     ]
 
     # return only useful fields
     # Labels field is cramped with docker compose metadata that is too noisy
     clean = [
-        {
-            "name": c["Names"],
-            "status": c["Status"],
-            "state": c["State"],
-            "image": c["Image"],
-            "ports": c["Ports"],
-            "running_for": c["RunningFor"],
-        }
+        ContainerInfo(
+            name=c["Names"],
+            status=c["Status"],
+            state=c["State"],
+            image=c["Image"],
+            ports=c["Ports"],
+            running_for=c["RunningFor"],
+        )
         for c in containers
     ]
 
     # return {"total": len(containers), "containers": containers}
-    return {"total": len(clean), "containers": clean}
+    return ContainerStatus(total=len(clean), containers=clean)
 
 
 @app.get("/metrics/last-export")
-def last_export():
+def last_export() -> dict[str, Any]:
     result = subprocess.run(
         ["/usr/local/bin/aws", "s3", "ls", "s3://analytics/prometheus/", "--recursive"],
         capture_output=True,
@@ -123,9 +174,9 @@ def last_export():
     if latest:
         parts = latest.split()
         return {
-            "last_export_date": parts[0] if latest else None,
-            "last_export_time": parts[1] if latest else None,
-            "last_export_file": parts[3] if latest else None,
+            "last_export_date": parts[0],
+            "last_export_time": parts[1],
+            "last_export_file": parts[3],
             "total_files": len(files),
         }
     return {"error": "no exports found"}
