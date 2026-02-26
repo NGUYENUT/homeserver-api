@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi import BackgroundTasks
 from typing import Any, TypedDict
 import subprocess
@@ -153,6 +153,16 @@ def container_status() -> ContainerStatus:
 
     # return {"total": len(containers), "containers": containers}
     return ContainerStatus(total=len(clean), containers=clean)
+
+
+@app.post("/containers/restart/{container_name}")
+def container_restart(container_name: str) -> dict[str, str]:
+    result = subprocess.run(
+        ["docker", "restart", container_name], capture_output=True, text=True
+    )
+    if result.returncode != 0:
+        raise HTTPException(status_code=500, detail=result.stderr)
+    return {"status": "restarted", "container": container_name}
 
 
 @app.get("/metrics/last-export")
