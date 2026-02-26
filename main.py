@@ -76,6 +76,20 @@ def container_status():
         json.loads(line) for line in result.stdout.strip().split("\n") if line
     ]
 
+    # return only useful fields
+    # Labels field is cramped with docker compose metadata that is too noisy
+    clean = [
+        {
+            "name": c["Names"],
+            "status": c["Status"],
+            "state": c["State"],
+            "image": c["Image"],
+            "ports": c["Ports"],
+            "running_for": c["RunningFor"],
+        }
+        for c in containers
+    ]
+
     return {"total": len(containers), "containers": containers}
 
 
@@ -84,7 +98,7 @@ def last_export():
     import os
 
     result = subprocess.run(
-        ["aws", "s3", "ls", "s3://analytics/prometheus/", "--recursive"],
+        ["/usr/local/bin/aws", "s3", "ls", "s3://analytics/prometheus/", "--recursive"],
         capture_output=True,
         text=True,
         env={
@@ -97,4 +111,9 @@ def last_export():
     )
     files = result.stdout.strip().split("\n")
     latest = files[-1] if files else None
-    return {"last_export": latest, "total_files": len(files)}
+    return {
+        "last_export_date": latest[0] if latest else None,
+        "last_export_time": latest[1] if latest else None,
+        "last_export_file": latest[3] if latest else None,
+        "total_files": len(files),
+    }
