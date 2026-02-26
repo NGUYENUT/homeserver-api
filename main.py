@@ -1,3 +1,4 @@
+from unittest import result
 from fastapi import FastAPI
 from typing import Any
 import subprocess
@@ -44,21 +45,56 @@ def latest_snapshot():
         "hostname": latest["hostname"],
     }
 
+
 @app.get("/backups/health")
 def backup_health():
     snapshots = get_snapshots()
     latest = snapshots[-1]
 
-    # parse snapshot time 
+    # parse snapshot time
     snapshot_time = datetime.fromisoformat(latest["time"].replace("Z", "+00:00"))
     now = datetime.now(timezone.utc)
     hours_since = (now - snapshot_time).total_seconds() / 3600
 
-    healthy = hours_since < 25 # 1hr buffer past 24hr schedule
+    healthy = hours_since < 25  # 1hr buffer past 24hr schedule
 
     return {
-            "healthy": healthy,
-            "last_backup": latest["time"],
-            "hours_since_backup": round(hours_since, 1),
-            "snapshot_id": latest["short_id"]
+        "healthy": healthy,
+        "last_backup": latest["time"],
+        "hours_since_backup": round(hours_since, 1),
+        "snapshot_id": latest["short_id"],
     }
+
+
+@app.get("/containers/status")
+def container_status():
+    result = subprocess.run(
+        ["docker", "ps", "--format", "{{json .}}"], capture_output=True, text=True
+    )
+
+    containers = [
+        json.loads(line) for line in result.stdout.strip().split("\n") if line
+    ]
+
+    return {"total": len(containers), "containers": containers}
+
+
+@app.get("/metrics/last-export")
+def last_export():
+    import os
+
+    result = subprocess.run(
+        ["aws", "s3", "ls", "s3://analytics/prometheus/", "--recursive"],
+        capture_output=True,
+        text=True,
+        env={
+            "AWS_ACCESS_KEY_ID": os.getenv("AWS_ACCESS_KEY_ID"),
+            "AWS_SECRET_ACCESS_KEY": os.getenv("AWS_SECRET_ACCESS_KEY"),
+            "AWS_DEFAULT_REGION": "garage",
+            "AWS_ENDPOINT_URL": "http://localhost:3900",
+            "HOME": os.environ["HOME"],
+        },
+    )
+    files = result.stdout.strip().split("\n")
+    latest = files[-1] if files else None
+    return {"last_export": latest, "total_files": len(files)}
