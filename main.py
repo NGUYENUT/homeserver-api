@@ -1,5 +1,3 @@
-from fastapi import FastAPI, HTTPException
-from fastapi import BackgroundTasks
 from typing import Any, TypedDict
 import subprocess
 import json
@@ -7,6 +5,10 @@ import os
 from datetime import datetime, timezone
 from dotenv import load_dotenv
 from pydantic import BaseModel
+from fastapi import FastAPI, HTTPException
+from fastapi import BackgroundTasks
+import boto3
+from botocore.config import Config
 
 
 class ResticSnapshot(TypedDict):
@@ -190,3 +192,34 @@ def last_export() -> dict[str, Any]:
             "total_files": len(files),
         }
     return {"error": "no exports found"}
+
+
+# to access garage
+def get_s3_client():
+    return boto3.client(
+        "s3",
+        endpoint_url="http://localhost:3900",
+        aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
+        aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
+        region_name="garage",
+        config=Config(signature_version="s3v4"),
+    )
+
+
+@app.get("/storage/buckets")
+def list_buckets() -> dict[str, Any]:
+    s3 = get_s3_client()
+    response = s3.list_buckets()
+    return {"buckets": [b["Name"] for b in response["Buckets"]]}
+
+
+@app.get("/storage/{bucket}/objects")
+def list_objects(bucket: str) -> dict[str, Any]:
+    s3 = get_s3_client()
+    response = s3.list_objects_v2(Bucket=bucket)
+    objects = [
+        {"key": o["Key"], "size": o["Size"], "last_modified": str(o["LastModified"])}
+        for o in response.get("Contents", [])
+    ]
+
+    return {"bucket": bucket, "total": len(objects), "objects": objects}

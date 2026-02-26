@@ -5,6 +5,7 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "boto3>=1.42.57",
     "duckdb>=1.4.4",
     "fastapi[standard]>=0.133.1",
 ]
