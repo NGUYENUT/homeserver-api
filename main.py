@@ -1,5 +1,5 @@
-from unittest import result
 from fastapi import FastAPI
+from fastapi import BackgroundTasks
 from typing import Any
 import subprocess
 import json
@@ -10,6 +10,16 @@ from dotenv import load_dotenv
 load_dotenv()
 
 app = FastAPI()
+
+
+def run_backup_task():
+    subprocess.run(["/home/jobibu/bin/restic.sh"], capture_output=True)
+
+
+@app.post("/backups/run")
+def trigger_backup(background_tasks: BackgroundTasks):
+    background_tasks.add_task(run_backup_task)
+    return {"status": "backup triggered"}
 
 
 def get_snapshots() -> list[dict[str, Any]]:
@@ -96,8 +106,6 @@ def container_status():
 
 @app.get("/metrics/last-export")
 def last_export():
-    import os
-
     result = subprocess.run(
         ["/usr/local/bin/aws", "s3", "ls", "s3://analytics/prometheus/", "--recursive"],
         capture_output=True,
@@ -112,12 +120,12 @@ def last_export():
     )
     files = result.stdout.strip().split("\n")
     latest = files[-1] if files else None
-    if latest: 
-        parts = latest.spli()
+    if latest:
+        parts = latest.split()
         return {
-            "last_export_date": latest[0] if latest else None,
-            "last_export_time": latest[1] if latest else None,
-            "last_export_file": latest[3] if latest else None,
+            "last_export_date": parts[0] if latest else None,
+            "last_export_time": parts[1] if latest else None,
+            "last_export_file": parts[3] if latest else None,
             "total_files": len(files),
         }
     return {"error": "no exports found"}
