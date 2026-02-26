@@ -90,7 +90,8 @@ def container_status():
         for c in containers
     ]
 
-    return {"total": len(containers), "containers": containers}
+    # return {"total": len(containers), "containers": containers}
+    return {"total": len(clean), "containers": clean}
 
 
 @app.get("/metrics/last-export")
@@ -111,9 +112,12 @@ def last_export():
     )
     files = result.stdout.strip().split("\n")
     latest = files[-1] if files else None
-    return {
-        "last_export_date": latest[0] if latest else None,
-        "last_export_time": latest[1] if latest else None,
-        "last_export_file": latest[3] if latest else None,
-        "total_files": len(files),
-    }
+    if latest: 
+        parts = latest.spli()
+        return {
+            "last_export_date": latest[0] if latest else None,
+            "last_export_time": latest[1] if latest else None,
+            "last_export_file": latest[3] if latest else None,
+            "total_files": len(files),
+        }
+    return {"error": "no exports found"}
